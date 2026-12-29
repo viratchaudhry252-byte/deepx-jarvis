@@ -258,7 +258,7 @@ class SilentContinuousAudioSession(
                 val vad = VadFrameAnalyzer(
                     requiredSpeechFrames = 2,    // 40ms snappy speech onset
                     requiredSilenceFrames = 11,  // 220ms ultra-fast end-of-turn
-                    baseEnergyThreshold = 0.020f,
+                    baseEnergyThreshold = 0.011f, // Sensitive pickup for soft/quiet speech
                     echoLeakGain = 0.055f
                 )
                 val frameBuf = ShortArray(FRAME_SAMPLES)

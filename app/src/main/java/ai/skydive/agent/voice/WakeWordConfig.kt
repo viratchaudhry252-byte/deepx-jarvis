@@ -86,6 +86,9 @@ object WakeWordConfig {
     fun hasEnrolledVoice(context: Context): Boolean =
         !prefs(context).getString(KEY_VOICE_PRINT, null).isNullOrBlank()
 
+    fun getEnrolledSampleCount(context: Context): Int =
+        prefs(context).getInt(KEY_VOICE_SAMPLES, 0)
+
     fun isAwake(windowMs: Long = DEFAULT_AWAKE_WINDOW_MS): Boolean {
         val awake = _awakeFlow.value
         if (!awake) return false

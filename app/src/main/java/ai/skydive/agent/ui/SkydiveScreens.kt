@@ -1333,7 +1333,9 @@ fun VoiceSetupScreen(
                 selectedId = characterId,
                 onSelect = onSelectCharacter
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+            WakeVoiceMatchCard()
+            Spacer(modifier = Modifier.height(14.dp))
         }
 
         Column(
@@ -1358,7 +1360,6 @@ fun VoiceSetupScreen(
                     )
                 }
             }
-            WakeVoiceMatchCard()
             TextButton(onClick = onSkip) {
                 Text(
                     text = "Skip for now",
