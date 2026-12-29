@@ -261,7 +261,8 @@ class OverlayService : Service() {
                 McpState.inPipMode
             ) { awake, orb, inApp, inPip ->
                 val hideWhenIdle = ai.skydive.agent.voice.WakeWordConfig.isHideOverlayWhenIdle(this@OverlayService)
-                val activeOrb = orb != ai.skydive.agent.service.VoiceOrbState.IDLE
+                val activeOrb = orb == ai.skydive.agent.service.VoiceOrbState.SPEAKING ||
+                    orb == ai.skydive.agent.service.VoiceOrbState.THINKING
                 val showDock = !inApp && !inPip && (!hideWhenIdle || awake || activeOrb)
                 showDock
             }.collectLatest { showDock ->
@@ -384,7 +385,8 @@ class OverlayService : Service() {
         val dockVisible = !appInForeground && (
             !hideWhenIdle ||
                 ai.skydive.agent.voice.WakeWordConfig.isAwake() ||
-                McpState.orbState.value != ai.skydive.agent.service.VoiceOrbState.IDLE
+                McpState.orbState.value == ai.skydive.agent.service.VoiceOrbState.SPEAKING ||
+                McpState.orbState.value == ai.skydive.agent.service.VoiceOrbState.THINKING
             )
         updateDockVisibilityOnly(dockVisible)
         val vis = if (appInForeground) View.GONE else View.VISIBLE
@@ -893,7 +895,9 @@ class OverlayService : Service() {
         // Respect idle-hidden mode immediately on frame #1 so the floating icon never flashes at launch.
         val initialHide = ai.skydive.agent.voice.WakeWordConfig.isHideOverlayWhenIdle(this)
         val initialShowDock = !McpState.appInForeground.value && !McpState.inPipMode.value &&
-            (!initialHide || ai.skydive.agent.voice.WakeWordConfig.isAwake() || McpState.orbState.value != ai.skydive.agent.service.VoiceOrbState.IDLE)
+            (!initialHide || ai.skydive.agent.voice.WakeWordConfig.isAwake() ||
+                McpState.orbState.value == ai.skydive.agent.service.VoiceOrbState.SPEAKING ||
+                McpState.orbState.value == ai.skydive.agent.service.VoiceOrbState.THINKING)
         updateDockVisibilityOnly(initialShowDock)
         attachStatus(robotView, wm, overlayType)
         robotView.setCharacter(McpState.jarvisCharacter.value)

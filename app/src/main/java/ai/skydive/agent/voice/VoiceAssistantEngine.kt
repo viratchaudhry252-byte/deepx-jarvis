@@ -1767,6 +1767,7 @@ class VoiceAssistantEngine(
             runOnMain {
                 bargeIn()
                 McpState.setCaption("")
+                WakeWordConfig.markAwake()
                 if (continuousMode.get() && !McpState.callMuted.value) {
                     JarvisSessionManager.transitionTo(JarvisSessionState.LISTENING)
                     if (!silentSession.isRunning() && !listening.get()) scheduleRetry(RETRY_IDLE_BACKOFF_MS)
