@@ -349,7 +349,7 @@ class JarvisLiveToolsDispatcher(
         add(
             fnDecl(
                 name = "research_and_project_holo_hud",
-                description = "Run live web-grounded research and project an interactive see-through holographic graph HUD over the phone screen. Call ONLY when the user explicitly asks for deep quantitative research or graphs/charts. Use show_visual_explanation for everyday topics.",
+                description = "Run live web-grounded research and project an interactive see-through holographic HUD floating right ON TOP of whatever app is currently open (e.g. ChatGPT). Use freely whenever the user asks about a person (like Tony Stark), topic, deep research, facts, or graphs while staying inside their current app.",
                 props = mapOf(
                     "topic_query" to prop("STRING", "Detailed topic to research with live web grounding"),
                     "chart_type" to prop("STRING", "BAR, LINE, or RADAR")
@@ -616,6 +616,31 @@ class JarvisLiveToolsDispatcher(
                     description = "Type text into the currently focused input box on screen.",
                     props = mapOf("text" to prop("STRING", "Text to type")),
                     required = listOf("text")
+                )
+            )
+            add(
+                fnDecl(
+                    name = "drag_normalized",
+                    description = "Drag smoothly between two 0..1000 screen coordinates (0,0 = top-left, 1000,1000 = bottom-right) with visible computer cursor. Use for Blender orbiting/panning, Prisma3D manipulation, moving sliders, scrubbing timelines, or drawing straight lines.",
+                    props = mapOf(
+                        "start_x" to prop("INTEGER", "Start X coordinate 0..1000"),
+                        "start_y" to prop("INTEGER", "Start Y coordinate 0..1000"),
+                        "end_x" to prop("INTEGER", "End X coordinate 0..1000"),
+                        "end_y" to prop("INTEGER", "End Y coordinate 0..1000"),
+                        "duration_ms" to prop("INTEGER", "Duration in ms (80..1800, default 380)")
+                    ),
+                    required = listOf("start_x", "start_y", "end_x", "end_y")
+                )
+            )
+            add(
+                fnDecl(
+                    name = "draw_strokes",
+                    description = "Draw real artwork, faces, characters, shapes, or sketches directly inside canvas apps like FlipaClip, RoughAnimator, ibisPaint, or Sketchbook using visible cursor gestures. Pass strokes as an array of polylines; each polyline is an array of [x, y] pairs in 0..1000 normalized screen coordinates.",
+                    props = mapOf(
+                        "strokes_json" to prop("STRING", "JSON array of strokes, each stroke is an array of [x, y] integer pairs (0..1000), e.g. [[[500,300],[600,400],[500,500],[400,400],[500,300]],[[450,370],[455,375]]]"),
+                        "per_stroke_ms" to prop("INTEGER", "Duration per stroke in ms (100..1600, default 380)")
+                    ),
+                    required = listOf("strokes_json")
                 )
             )
             add(
@@ -1690,6 +1715,61 @@ class JarvisLiveToolsDispatcher(
                             callBackend("type_text", buildJsonObject { put("text", txt) }),
                             isAppLaunch = false
                         )
+                    }
+                }
+                "drag_normalized" -> {
+                    if (StandaloneTools.blocked()) return controlBlocked()
+                    val svc = SkydiveAccessibilityService.instance
+                        ?: return errorObj("Screen control service is not connected.")
+                    val sx = (args["start_x"]?.jsonPrimitive?.doubleOrNull ?: return errorObj("Missing start_x")).toFloat()
+                    val sy = (args["start_y"]?.jsonPrimitive?.doubleOrNull ?: return errorObj("Missing start_y")).toFloat()
+                    val ex = (args["end_x"]?.jsonPrimitive?.doubleOrNull ?: return errorObj("Missing end_x")).toFloat()
+                    val ey = (args["end_y"]?.jsonPrimitive?.doubleOrNull ?: return errorObj("Missing end_y")).toFloat()
+                    val dur = (args["duration_ms"]?.jsonPrimitive?.intOrNull ?: 380).toLong()
+                    val outcome = svc.dragNormalized(sx, sy, ex, ey, dur)
+                    buildJsonObject {
+                        put("ok", outcome.ok)
+                        put("method", outcome.method)
+                        put("detail", outcome.detail)
+                    }
+                }
+                "draw_strokes" -> {
+                    if (StandaloneTools.blocked()) return controlBlocked()
+                    val svc = SkydiveAccessibilityService.instance
+                        ?: return errorObj("Screen control service is not connected.")
+                    val rawJson = args.str("strokes_json")
+                    val perStrokeMs = (args["per_stroke_ms"]?.jsonPrimitive?.intOrNull ?: 380).toLong()
+                    val parsed = runCatching {
+                        val arr = kotlinx.serialization.json.Json.parseToJsonElement(rawJson) as? JsonArray
+                            ?: return@runCatching emptyList<List<Pair<Float, Float>>>()
+                        arr.mapNotNull { strokeEl ->
+                            val ptsArr = strokeEl as? JsonArray ?: return@mapNotNull null
+                            val pts = ptsArr.mapNotNull { ptEl ->
+                                when (ptEl) {
+                                    is JsonArray -> {
+                                        val px = ptEl.getOrNull(0)?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return@mapNotNull null
+                                        val py = ptEl.getOrNull(1)?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return@mapNotNull null
+                                        px to py
+                                    }
+                                    is JsonObject -> {
+                                        val px = ptEl["x"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return@mapNotNull null
+                                        val py = ptEl["y"]?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return@mapNotNull null
+                                        px to py
+                                    }
+                                    else -> null
+                                }
+                            }
+                            if (pts.size >= 2) pts else null
+                        }
+                    }.getOrDefault(emptyList())
+                    if (parsed.isEmpty()) {
+                        return errorObj("Invalid strokes_json. Pass JSON array of [[x,y],...] polylines in 0..1000.")
+                    }
+                    val outcome = svc.drawMultiStrokesNormalized(parsed, perStrokeMs = perStrokeMs)
+                    buildJsonObject {
+                        put("ok", outcome.ok)
+                        put("method", outcome.method)
+                        put("detail", outcome.detail)
                     }
                 }
                 "scroll" -> {

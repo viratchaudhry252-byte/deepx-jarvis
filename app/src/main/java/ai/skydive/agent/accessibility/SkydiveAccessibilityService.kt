@@ -2821,6 +2821,91 @@ class SkydiveAccessibilityService : AccessibilityService() {
         )
     }
 
+    /**
+     * Smooth straight drag using 0..1000 normalized screen coordinates.
+     * Moves the visible computer cursor from start -> end (ideal for Blender orbiting,
+     * Prisma3D controls, sliders, timeline scrubbing, and straight drawing strokes).
+     */
+    fun dragNormalized(
+        startXNorm: Float,
+        startYNorm: Float,
+        endXNorm: Float,
+        endYNorm: Float,
+        durationMs: Long = 380L
+    ): ActionOutcome {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.coerceAtLeast(1).toFloat()
+        val h = dm.heightPixels.coerceAtLeast(1).toFloat()
+        val (sx, sy) = clampPoint((startXNorm.coerceIn(0f, 1000f) / 1000f) * w, (startYNorm.coerceIn(0f, 1000f) / 1000f) * h)
+        val (ex, ey) = clampPoint((endXNorm.coerceIn(0f, 1000f) / 1000f) * w, (endYNorm.coerceIn(0f, 1000f) / 1000f) * h)
+        val safeDuration = durationMs.coerceIn(80L, 1800L)
+        McpState.notifyCursorPoint(sx, sy, press = true, travelMs = 55L, label = "Dragging")
+        McpState.notifyCursorPoint(ex, ey, press = false, travelMs = safeDuration)
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val ok = dispatchGestureSync(path, safeDuration)
+        return ActionOutcome(
+            ok = ok,
+            method = "dragNormalized",
+            detail = if (ok) "Dragged from (${startXNorm.toInt()},${startYNorm.toInt()}) to (${endXNorm.toInt()},${endYNorm.toInt()})" else "Drag was interrupted.",
+            epochId = currentEpoch()
+        )
+    }
+
+    /**
+     * Draws one or more multi-point strokes directly onto any canvas app (FlipaClip, RoughAnimator,
+     * ibisPaint, Sketchbook, etc.) using 0..1000 normalized screen coordinates.
+     * Moves the visible computer cursor cleanly along each stroke.
+     */
+    fun drawMultiStrokesNormalized(
+        strokes: List<List<Pair<Float, Float>>>,
+        perStrokeMs: Long = 380L,
+        gapMs: Long = 85L
+    ): ActionOutcome {
+        if (strokes.isEmpty()) {
+            return ActionOutcome(false, "draw_strokes", "No strokes provided.", currentEpoch())
+        }
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.coerceAtLeast(1).toFloat()
+        val h = dm.heightPixels.coerceAtLeast(1).toFloat()
+        val safeDur = perStrokeMs.coerceIn(100L, 1600L)
+        var drawn = 0
+        val maxStrokes = strokes.size.coerceAtMost(28)
+
+        for (i in 0 until maxStrokes) {
+            val pts = strokes[i]
+            if (pts.size < 2) continue
+            val first = clampPoint((pts[0].first.coerceIn(0f, 1000f) / 1000f) * w, (pts[0].second.coerceIn(0f, 1000f) / 1000f) * h)
+            val path = Path().apply {
+                moveTo(first.first, first.second)
+                for (pIdx in 1 until pts.size) {
+                    val cur = clampPoint((pts[pIdx].first.coerceIn(0f, 1000f) / 1000f) * w, (pts[pIdx].second.coerceIn(0f, 1000f) / 1000f) * h)
+                    val prev = clampPoint((pts[pIdx - 1].first.coerceIn(0f, 1000f) / 1000f) * w, (pts[pIdx - 1].second.coerceIn(0f, 1000f) / 1000f) * h)
+                    val midX = (prev.first + cur.first) / 2f
+                    val midY = (prev.second + cur.second) / 2f
+                    quadTo(prev.first, prev.second, midX, midY)
+                }
+                val last = clampPoint((pts.last().first.coerceIn(0f, 1000f) / 1000f) * w, (pts.last().second.coerceIn(0f, 1000f) / 1000f) * h)
+                lineTo(last.first, last.second)
+            }
+            val last = clampPoint((pts.last().first.coerceIn(0f, 1000f) / 1000f) * w, (pts.last().second.coerceIn(0f, 1000f) / 1000f) * h)
+            McpState.notifyCursorPoint(first.first, first.second, press = true, travelMs = 45L, label = "Drawing ${i + 1}/$maxStrokes")
+            val ok = dispatchGestureSync(path, safeDur)
+            McpState.notifyCursorPoint(last.first, last.second, press = false, travelMs = 35L)
+            if (ok) drawn++
+            if (i < maxStrokes - 1) runCatching { Thread.sleep(gapMs) }
+        }
+
+        return ActionOutcome(
+            ok = drawn > 0,
+            method = "draw_strokes",
+            detail = "Drew $drawn of $maxStrokes strokes smoothly.",
+            epochId = currentEpoch()
+        )
+    }
+
     fun scrollAndOpenItem(query: String, direction: String, maxScrolls: Int): ActionOutcome {
         val start = takeoverEpoch()
         var pkg: String? = null
