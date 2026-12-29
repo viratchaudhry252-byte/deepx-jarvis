@@ -532,6 +532,7 @@ class VoiceAssistantEngine(
     private val voicePipeline = NaturalVoicePipeline(appContext, ttsProvider)
     private val bargeInVad = BargeInVadEngine(appContext)
     private val silentSession = SilentContinuousAudioSession(appContext)
+    @Volatile private var lastCapturedWavBytes: ByteArray? = null
     private val liveAudioEngine = JarvisLiveAudioEngine(appContext, backend)
     @Volatile private var preferredGeminiLive = false
     private val liveAudioActive = AtomicBoolean(false)
@@ -1049,6 +1050,7 @@ class VoiceAssistantEngine(
                     },
                     onUtteranceWavCaptured = { wavBytes ->
                         val revision = JarvisCommandRouter.voiceRevision.get()
+                        lastCapturedWavBytes = wavBytes
                         Thread {
                             val activeKey = AgentPrefs.getEffectiveGeminiApiKey(appContext)
                             val text = SilentContinuousAudioSession.transcribeWavWithGemini(
@@ -1383,6 +1385,12 @@ class VoiceAssistantEngine(
 
     private fun scheduleRetry(delayMs: Long) {
         cancelPendingRetry()
+        // Prevent Android legacy SpeechRecognizer from restarting every 80 ms and spamming OS chimes.
+        val effectiveDelay = if (!silentSession.isRunning() && recognizer != null) {
+            maxOf(delayMs, 1_500L)
+        } else {
+            delayMs
+        }
         val task = Runnable {
             pendingRetry = null
             if (continuousMode.get() && !McpState.callMuted.value && !listening.get() && !voicePipeline.isSpeaking()) {
@@ -1390,7 +1398,7 @@ class VoiceAssistantEngine(
             }
         }
         pendingRetry = task
-        mainHandler.postDelayed(task, delayMs)
+        mainHandler.postDelayed(task, effectiveDelay)
     }
 
     private fun cancelPendingRetry() {
@@ -1714,7 +1722,40 @@ class VoiceAssistantEngine(
     }
 
     internal fun handleSpokenText(utterance: String, isFinal: Boolean = true) {
-        val deduped = AndroidTtsProvider.collapseStutteredWords(utterance)
+        val rawDeduped = AndroidTtsProvider.collapseStutteredWords(utterance)
+        val rawNorm = rawDeduped.lowercase(Locale.US).replace(Regex("[.?!।,\\s]+"), " ").trim()
+        if (rawNorm.isEmpty()) {
+            if (continuousMode.get()) runOnMain { scheduleRetry(RETRY_IDLE_BACKOFF_MS) }
+            return
+        }
+
+        // Wake-word & Voice Match gate (when idle, wake only for "Jarvis" / "Hey Jarvis" + enrolled speaker).
+        var deduped = rawDeduped
+        if (WakeWordConfig.isWakeOnlyMode(appContext) && !WakeWordConfig.isAwake()) {
+            val wake = WakeWordConfig.matchWakePhrase(rawDeduped)
+            if (!wake.matched) {
+                if (continuousMode.get()) runOnMain { scheduleRetry(RETRY_IDLE_BACKOFF_MS) }
+                return
+            }
+            if (!WakeWordConfig.matchesEnrolledVoice(appContext, lastCapturedWavBytes)) {
+                McpState.appendLog("Ignored wake word: speaker voice did not match")
+                if (continuousMode.get()) runOnMain { scheduleRetry(RETRY_IDLE_BACKOFF_MS) }
+                return
+            }
+            WakeWordConfig.markAwake()
+            if (wake.command.isBlank()) {
+                McpState.setOrbState(VoiceOrbState.LISTENING)
+                McpState.setCaption("Listening…")
+                if (continuousMode.get() && !McpState.callMuted.value && !silentSession.isRunning()) {
+                    runOnMain { scheduleRetry(RETRY_IDLE_BACKOFF_MS) }
+                }
+                return
+            }
+            deduped = wake.command
+        } else {
+            WakeWordConfig.markAwake()
+        }
+
         val norm = deduped.lowercase(Locale.US).replace(Regex("[.?!।,\\s]+"), " ").trim()
         if (norm.isEmpty()) {
             if (continuousMode.get()) runOnMain { scheduleRetry(RETRY_IDLE_BACKOFF_MS) }

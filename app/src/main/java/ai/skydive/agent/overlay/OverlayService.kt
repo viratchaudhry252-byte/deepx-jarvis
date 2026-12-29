@@ -254,6 +254,21 @@ class OverlayService : Service() {
             }
         }
         observeJobs += scope.launch {
+            combine(
+                ai.skydive.agent.voice.WakeWordConfig.awakeFlow,
+                McpState.orbState,
+                McpState.appInForeground,
+                McpState.inPipMode
+            ) { awake, orb, inApp, inPip ->
+                val hideWhenIdle = ai.skydive.agent.voice.WakeWordConfig.isHideOverlayWhenIdle(this@OverlayService)
+                val activeOrb = orb != ai.skydive.agent.service.VoiceOrbState.IDLE
+                val showDock = !inApp && !inPip && (!hideWhenIdle || awake || activeOrb)
+                showDock
+            }.collectLatest { showDock ->
+                updateDockVisibilityOnly(showDock)
+            }
+        }
+        observeJobs += scope.launch {
             McpState.reelsAutoScrollRunning.collectLatest { running ->
                 drawerReelsChip?.text = if (running) "Stop" else "Reels"
                 drawerReelsChip?.setTextColor(Color.parseColor(if (running) "#7DD8AF" else "#DFE6ED"))
@@ -340,25 +355,40 @@ class OverlayService : Service() {
             (1.0-Math.cbrt(1.0-limit*.98)).toFloat()
         }
     }
-    private fun updateOverlayVisibility(appInForeground: Boolean) {
+    private fun updateDockVisibilityOnly(showDock: Boolean) {
         val wm = windowManager
-        val vis = if (appInForeground) View.GONE else View.VISIBLE
-        val targetAlpha = if (appInForeground) 0f else 1f
+        val vis = if (showDock) View.VISIBLE else View.GONE
+        val targetAlpha = if (showDock) 1f else 0f
         rootDock?.let { dock ->
             dock.visibility = vis
             dock.alpha = targetAlpha
             pillParams?.let { p ->
                 p.alpha = targetAlpha
-                p.flags = if (appInForeground) {
-                    p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                } else {
+                p.flags = if (showDock) {
                     p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                } else {
+                    p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 }
                 if (wm != null && dock.isAttachedToWindow) {
                     runCatching { wm.updateViewLayout(dock, p) }
                 }
             }
         }
+        jarvisRobotView?.setAnimationActive(showDock)
+        if (!showDock) setDrawerExpanded(false)
+    }
+
+    private fun updateOverlayVisibility(appInForeground: Boolean) {
+        val wm = windowManager
+        val hideWhenIdle = ai.skydive.agent.voice.WakeWordConfig.isHideOverlayWhenIdle(this)
+        val dockVisible = !appInForeground && (
+            !hideWhenIdle ||
+                ai.skydive.agent.voice.WakeWordConfig.isAwake() ||
+                McpState.orbState.value != ai.skydive.agent.service.VoiceOrbState.IDLE
+            )
+        updateDockVisibilityOnly(dockVisible)
+        val vis = if (appInForeground) View.GONE else View.VISIBLE
+        val targetAlpha = if (appInForeground) 0f else 1f
         highlightView?.let { hv ->
             hv.visibility = vis
             hv.alpha = targetAlpha
