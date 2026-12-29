@@ -41,10 +41,13 @@ object WakeWordConfig {
         "hello jarvis",
         "jarvis",
         "हे जार्विस",
+        "हे जारविस",
         "ओके जार्विस",
+        "ओके जारविस",
         "हाय जार्विस",
         "हेलो जार्विस",
-        "जार्विस"
+        "जार्विस",
+        "जारविस"
     )
 
     private val _awakeFlow = MutableStateFlow(false)

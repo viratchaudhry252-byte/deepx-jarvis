@@ -634,6 +634,55 @@ class JarvisLiveToolsDispatcher(
             )
             add(
                 fnDecl(
+                    name = "draw_template_sketch",
+                    description = "Draw a clean, proportional, high-detail multi-stroke sketch (14–18 strokes) on canvas apps like FlipaClip, RoughAnimator, ibisPaint, or Sketchbook using visible cursor gestures. Supported subjects: human_face (chehra/insaan), car (gaadi), house (ghar), tree (ped), flower (phool), star. Always prefer this over a lazy circle!",
+                    props = mapOf(
+                        "subject" to prop("STRING", "One of: human_face, car, house, tree, flower, star"),
+                        "center_x" to prop("INTEGER", "Center X 0..1000 (default 500)"),
+                        "center_y" to prop("INTEGER", "Center Y 0..1000 (default 490)"),
+                        "scale" to prop("NUMBER", "Scale factor 0.45..1.35 (default 1.0)"),
+                        "per_stroke_ms" to prop("INTEGER", "Duration per stroke in ms (100..900, default 280)")
+                    ),
+                    required = listOf("subject")
+                )
+            )
+            add(
+                fnDecl(
+                    name = "calculate",
+                    description = "Exact arithmetic, percentage ('15% of 2400', '2400 + 18%', '45/60 in %'), and unit conversions ('10 km to mi', '100 F to C', '5 gb to mb', '70 kg to lb') with intermediate steps and sanity check. Always use this instead of guessing math!",
+                    props = mapOf("expression" to prop("STRING", "Math expression, percentage, or unit conversion")),
+                    required = listOf("expression")
+                )
+            )
+            add(
+                fnDecl(
+                    name = "get_jarvis_diagnostics",
+                    description = "Return real measured tool latency stats, aggregated privacy-safe failure memory, and the truthful CapabilityRegistry status matrix. Never invent numbers — call this tool when asked about speed, errors, or capabilities.",
+                    props = emptyMap()
+                )
+            )
+            add(
+                fnDecl(
+                    name = "manage_project_state",
+                    description = "Save, get, list, or delete ongoing project continuity records (goal, version, completed/pending work, known bugs, next action) with automatic secret rejection.",
+                    props = mapOf(
+                        "action" to prop("STRING", "One of: save, get, list, delete, log_improvement, list_improvements, rollback_improvement"),
+                        "name" to prop("STRING", "Project name (for save/get/delete)"),
+                        "goal" to prop("STRING", "Project goal"),
+                        "version" to prop("STRING", "Project version"),
+                        "completed_work" to prop("STRING", "What is completed"),
+                        "pending_work" to prop("STRING", "What is pending"),
+                        "known_bugs" to prop("STRING", "Known bugs"),
+                        "next_action" to prop("STRING", "Next action"),
+                        "lesson" to prop("STRING", "For log_improvement: learned lesson"),
+                        "source_correction" to prop("STRING", "For log_improvement: user correction"),
+                        "rollback_version" to prop("INTEGER", "For rollback_improvement: entry version number")
+                    ),
+                    required = listOf("action")
+                )
+            )
+            add(
+                fnDecl(
                     name = "draw_strokes",
                     description = "Draw real artwork, faces, characters, shapes, or sketches directly inside canvas apps like FlipaClip, RoughAnimator, ibisPaint, or Sketchbook using visible cursor gestures. Pass strokes as an array of polylines; each polyline is an array of [x, y] pairs in 0..1000 normalized screen coordinates.",
                     props = mapOf(
@@ -704,7 +753,7 @@ class JarvisLiveToolsDispatcher(
             return buildJsonObject { put("ok", true); put("status", "stopped") }
         }
         if (StandaloneTools.blocked() && name !in setOf("close_holo_hud", "show_visual_lesson", "step_visual_lesson", "request_visual_explanation_media", "attach_visual_lesson_media", "automation_status", "search_realtime_web",
-                "recall_memory", "search_past_chats", "get_device_state")) return controlBlocked()
+                "recall_memory", "search_past_chats", "get_device_state", "calculate", "get_jarvis_diagnostics", "manage_project_state")) return controlBlocked()
         if (ai.skydive.agent.core.JarvisPolicy.protected(context, SkydiveAccessibilityService.foregroundPackage()))
             return errorObj("Private app active. Return home first.")
         val t0 = System.currentTimeMillis()
@@ -1765,11 +1814,164 @@ class JarvisLiveToolsDispatcher(
                     if (parsed.isEmpty()) {
                         return errorObj("Invalid strokes_json. Pass JSON array of [[x,y],...] polylines in 0..1000.")
                     }
+                    val subject = args.str("subject").ifBlank { "custom_sketch" }
+                    val quality = ai.skydive.agent.brain.VisualQualityEngine.evaluateSketchQuality(subject, parsed)
+                    if (!quality.passed) {
+                        return buildJsonObject {
+                            put("ok", false)
+                            put("status", "failed_quality_gate")
+                            put("stroke_count", quality.strokeCount)
+                            put("issues", buildJsonArray { quality.issues.forEach { add(JsonPrimitive(it)) } })
+                            put("suggestion", quality.suggestion)
+                        }
+                    }
                     val outcome = svc.drawMultiStrokesNormalized(parsed, perStrokeMs = perStrokeMs)
                     buildJsonObject {
                         put("ok", outcome.ok)
                         put("method", outcome.method)
+                        put("stroke_count", quality.strokeCount)
                         put("detail", outcome.detail)
+                    }
+                }
+                "draw_template_sketch" -> {
+                    if (StandaloneTools.blocked()) return controlBlocked()
+                    val svc = SkydiveAccessibilityService.instance
+                        ?: return errorObj("Screen control service is not connected.")
+                    val subject = args.str("subject").ifBlank { "human_face" }
+                    val cx = (args["center_x"]?.jsonPrimitive?.doubleOrNull ?: 500.0).toFloat()
+                    val cy = (args["center_y"]?.jsonPrimitive?.doubleOrNull ?: 490.0).toFloat()
+                    val scale = (args["scale"]?.jsonPrimitive?.doubleOrNull ?: 1.0).toFloat()
+                    val perStrokeMs = (args["per_stroke_ms"]?.jsonPrimitive?.intOrNull ?: 280).toLong()
+                    val strokes = ai.skydive.agent.brain.VisualQualityEngine.buildTemplateStrokes(subject, cx, cy, scale)
+                    val quality = ai.skydive.agent.brain.VisualQualityEngine.evaluateSketchQuality(subject, strokes)
+                    val outcome = svc.drawMultiStrokesNormalized(strokes, perStrokeMs = perStrokeMs)
+                    buildJsonObject {
+                        put("ok", outcome.ok && quality.passed)
+                        put("status", if (outcome.ok && quality.passed) "success" else "partial")
+                        put("subject", subject)
+                        put("stroke_count", quality.strokeCount)
+                        put("detail", outcome.detail)
+                    }
+                }
+                "calculate" -> {
+                    val expr = args.str("expression")
+                    val res = ai.skydive.agent.brain.CalculationEngine.evaluate(expr)
+                    buildJsonObject {
+                        put("ok", res.ok)
+                        put("input", res.input)
+                        if (res.ok) {
+                            put("result", res.formatted)
+                            if (res.unit.isNotBlank()) put("unit", res.unit)
+                            put("steps", buildJsonArray { res.steps.forEach { add(JsonPrimitive(it)) } })
+                            put("sanity_check", res.sanityCheck)
+                        } else {
+                            put("error", res.error)
+                        }
+                    }
+                }
+                "get_jarvis_diagnostics" -> {
+                    val recentFailures = ai.skydive.agent.brain.FailureMemory.snapshot().take(12)
+                    buildJsonObject {
+                        put("ok", true)
+                        put("metrics", ai.skydive.agent.brain.LatencyMetrics.toJsonObject())
+                        put("capabilities", ai.skydive.agent.brain.CapabilityRegistry.toSummaryJson())
+                        put("recent_failures", buildJsonArray {
+                            recentFailures.forEach { f ->
+                                add(buildJsonObject {
+                                    put("signature", f.signature)
+                                    put("category", f.category.wire)
+                                    put("tool", f.toolName)
+                                    put("app", f.appPackage)
+                                    put("count", f.count)
+                                    put("recovery", f.recoveryAttempted)
+                                    put("status", f.finalStatus.wire)
+                                })
+                            }
+                        })
+                    }
+                }
+                "manage_project_state" -> {
+                    val act = args.str("action").lowercase(java.util.Locale.US)
+                    val store = ai.skydive.agent.brain.ProjectContinuityStore
+                    when (act) {
+                        "save" -> {
+                            val saved = store.saveProject(
+                                context,
+                                ai.skydive.agent.brain.ProjectStateRecord(
+                                    name = args.str("name"),
+                                    goal = args.str("goal"),
+                                    version = args.str("version").ifBlank { "1.0" },
+                                    completedWork = args.str("completed_work"),
+                                    pendingWork = args.str("pending_work"),
+                                    knownBugs = args.str("known_bugs"),
+                                    nextAction = args.str("next_action"),
+                                    lastVerifiedDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                                )
+                            )
+                            buildJsonObject {
+                                put("ok", saved)
+                                if (!saved) put("error", "Rejected: project name missing or sensitive secret detected.")
+                            }
+                        }
+                        "get" -> {
+                            val p = store.getProject(context, args.str("name"))
+                                ?: return errorObj("Project not found.")
+                            buildJsonObject {
+                                put("ok", true)
+                                put("name", p.name)
+                                put("goal", p.goal)
+                                put("version", p.version)
+                                put("completed_work", p.completedWork)
+                                put("pending_work", p.pendingWork)
+                                put("known_bugs", p.knownBugs)
+                                put("next_action", p.nextAction)
+                                put("last_verified_date", p.lastVerifiedDate)
+                            }
+                        }
+                        "list" -> buildJsonObject {
+                            put("ok", true)
+                            put("projects", buildJsonArray {
+                                store.listProjects(context).forEach { p ->
+                                    add(buildJsonObject {
+                                        put("name", p.name)
+                                        put("goal", p.goal)
+                                        put("version", p.version)
+                                        put("next_action", p.nextAction)
+                                    })
+                                }
+                            })
+                        }
+                        "delete" -> buildJsonObject {
+                            put("ok", store.deleteProject(context, args.str("name")))
+                        }
+                        "log_improvement" -> buildJsonObject {
+                            val logged = store.logImprovement(
+                                context,
+                                args.str("source_correction"),
+                                args.str("lesson"),
+                                args.str("name").ifBlank { "workflow" }
+                            )
+                            put("ok", logged)
+                            if (!logged) put("error", "Rejected: empty lesson or secret detected.")
+                        }
+                        "list_improvements" -> buildJsonObject {
+                            put("ok", true)
+                            put("entries", buildJsonArray {
+                                store.listImprovements(context).forEach { e ->
+                                    add(buildJsonObject {
+                                        put("version", e.version)
+                                        put("active", e.active)
+                                        put("lesson", e.lesson)
+                                        put("applied_to", e.appliedTo)
+                                    })
+                                }
+                            })
+                        }
+                        "rollback_improvement" -> {
+                            val ver = args["rollback_version"]?.jsonPrimitive?.intOrNull ?: -1
+                            buildJsonObject { put("ok", store.rollbackImprovement(context, ver)) }
+                        }
+                        else -> errorObj("Unknown manage_project_state action: $act")
                     }
                 }
                 "scroll" -> {
@@ -1806,7 +2008,18 @@ class JarvisLiveToolsDispatcher(
             ok = false
             errorObj(t.message ?: "Tool execution failed")
         }
-        JarvisSessionManager.recordToolExecutionLatency(System.currentTimeMillis() - t0, ok && output["ok"]?.jsonPrimitive?.booleanOrNull != false)
+        val elapsedMs = System.currentTimeMillis() - t0
+        val succeeded = ok && output["ok"]?.jsonPrimitive?.booleanOrNull != false
+        JarvisSessionManager.recordToolExecutionLatency(elapsedMs, succeeded)
+        ai.skydive.agent.brain.LatencyMetrics.record(name, elapsedMs, succeeded)
+        if (!succeeded) {
+            ai.skydive.agent.brain.FailureMemory.record(
+                toolName = name,
+                appPackage = SkydiveAccessibilityService.foregroundPackage(),
+                rawError = output["error"]?.jsonPrimitive?.contentOrNull ?: output["status"]?.jsonPrimitive?.contentOrNull ?: "failed",
+                finalStatus = ai.skydive.agent.brain.ToolResultStatus.FAILED
+            )
+        }
         return output
     }
 
