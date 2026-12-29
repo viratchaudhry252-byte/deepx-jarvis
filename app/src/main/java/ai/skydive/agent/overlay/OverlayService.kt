@@ -890,6 +890,11 @@ class OverlayService : Service() {
         drawerCharChip = charNameLabel
         pillParams = layer2Params
         layersAttached = true
+        // Respect idle-hidden mode immediately on frame #1 so the floating icon never flashes at launch.
+        val initialHide = ai.skydive.agent.voice.WakeWordConfig.isHideOverlayWhenIdle(this)
+        val initialShowDock = !McpState.appInForeground.value && !McpState.inPipMode.value &&
+            (!initialHide || ai.skydive.agent.voice.WakeWordConfig.isAwake() || McpState.orbState.value != ai.skydive.agent.service.VoiceOrbState.IDLE)
+        updateDockVisibilityOnly(initialShowDock)
         attachStatus(robotView, wm, overlayType)
         robotView.setCharacter(McpState.jarvisCharacter.value)
         robotView.updateState(

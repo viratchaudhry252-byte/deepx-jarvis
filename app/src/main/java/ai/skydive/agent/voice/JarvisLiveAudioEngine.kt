@@ -1072,7 +1072,7 @@ class JarvisLiveAudioEngine(
             "\nCONTINUOUS FULL-TASK MODE: When the user asks to explain an entire book, full chapter, or anything from start to finish without stopping ('poori book', 'shuru se end tak', 'bina ruke', 'don't stop'), ignore the 1-3 sentence casual limit. Deliver section by section thoroughly without stopping to ask 'should I continue?'. When the phone sends [AUTO_CONTINUE], resume seamlessly from the very next sentence with zero recap or apology. NEVER speak bracket tokens like [TASK_COMPLETE] aloud. Only when the ENTIRE book/task is truly finished from start to end, close with one clear sentence stating that completes the full explanation from start to finish."
         }
         val recentContextBlock = runCatching {
-            val turns = memoryDb.getRecentHistory(limit = 6)
+            val turns = memoryDb.getRecentHistory(limit = 24)
             if (turns.isEmpty()) "" else {
                 val lines = turns.joinToString("\n") { t ->
                     val who = if (t.role == "user") "User" else "You"

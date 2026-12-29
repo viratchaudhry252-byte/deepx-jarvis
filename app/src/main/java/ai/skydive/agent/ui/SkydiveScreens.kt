@@ -1358,6 +1358,7 @@ fun VoiceSetupScreen(
                     )
                 }
             }
+            WakeVoiceMatchCard()
             TextButton(onClick = onSkip) {
                 Text(
                     text = "Skip for now",
